@@ -1,0 +1,82 @@
+[
+  {
+    "sigle": "CORIS",
+    "nom_banque": "Coris Bank International Bénin",
+    "titre": "Portail institutionnel — Coris Bank International Bénin",
+    "url": "https://www.coris-bank.bj/",
+    "type": "page",
+    "axes_analyse": ["developpement_sectoriel"],
+    "secteurs_cibles": ["pme_inclusion_financiere"],
+    "score_pertinence": 6
+  },
+  {
+    "sigle": "BOA",
+    "nom_banque": "Bank of Africa Bénin",
+    "titre": "Portail institutionnel — Bank of Africa Bénin",
+    "url": "https://www.boabenin.com/",
+    "type": "page",
+    "axes_analyse": ["relations_etat_banques", "developpement_sectoriel"],
+    "secteurs_cibles": ["souverain_tresor_marches"],
+    "score_pertinence": 8
+  },
+  {
+    "sigle": "NSIA",
+    "nom_banque": "NSIA Banque Bénin",
+    "titre": "Portail institutionnel — NSIA Banque Bénin",
+    "url": "https://www.nsiabanque.bj/",
+    "type": "page",
+    "axes_analyse": ["developpement_sectoriel"],
+    "secteurs_cibles": ["commerce_services"],
+    "score_pertinence": 6
+  },
+  {
+    "sigle": "ORABANK",
+    "nom_banque": "Orabank Bénin",
+    "titre": "Filiale Bénin — Orabank",
+    "url": "https://www.orabank.net/fr/filiale/benin",
+    "type": "page",
+    "axes_analyse": ["developpement_sectoriel"],
+    "secteurs_cibles": ["pme_inclusion_financiere"],
+    "score_pertinence": 6
+  },
+  {
+    "sigle": "BGFI",
+    "nom_banque": "BGFIBank Bénin",
+    "titre": "Portail institutionnel — BGFIBank Bénin",
+    "url": "https://benin.bgfibank.com/",
+    "type": "page",
+    "axes_analyse": ["relations_etat_banques"],
+    "secteurs_cibles": ["infrastructures_energie_telecoms"],
+    "score_pertinence": 6
+  },
+  {
+    "sigle": "BSIC",
+    "nom_banque": "BSIC Bénin",
+    "titre": "Espace Bénin — BSIC Bank",
+    "url": "https://bsicbank.com/benin/",
+    "type": "page",
+    "axes_analyse": ["developpement_sectoriel"],
+    "secteurs_cibles": ["commerce_services"],
+    "score_pertinence": 6
+  },
+  {
+    "sigle": "CCEI",
+    "nom_banque": "CCEI Bank Bénin",
+    "titre": "Portail institutionnel — CCEI Bank Bénin",
+    "url": "https://www.cceibankbenin.com/",
+    "type": "page",
+    "axes_analyse": ["developpement_sectoriel"],
+    "secteurs_cibles": ["pme_inclusion_financiere"],
+    "score_pertinence": 6
+  },
+  {
+    "sigle": "APBEF",
+    "nom_banque": "APBEF Bénin",
+    "titre": "Association Professionnelle des Banques et Établissements Financiers du Bénin",
+    "url": "https://www.apbefbenin.org/",
+    "type": "page",
+    "axes_analyse": ["reglementation_bceao", "relations_etat_banques"],
+    "secteurs_cibles": ["souverain_tresor_marches"],
+    "score_pertinence": 8
+  }
+]
