@@ -6,11 +6,12 @@ from urllib.parse import urljoin, urlparse
 import requests
 from bs4 import BeautifulSoup
 
+# Banques, régulateur et association professionnelle au Bénin (16 acteurs)
 SOURCES = {
     "CORIS": ("Coris Bank International Bénin", "https://www.coris-bank.bj/"),
     "BOA": ("Bank of Africa Bénin", "https://www.boabenin.com/"),
     "ECOBANK": ("Ecobank Bénin", "https://ecobank.com/bj/personal-banking"),
-    "SG_BENIN": ("Société Générale Bénin", "https://particuliers.societegenerale.bj/"),
+    "SG_BENIN": ("Société Générale Bénin", "https://societegenerale.bj/fr/"),
     "NSIA": ("NSIA Banque Bénin", "https://www.nsiabanque.bj/"),
     "UBA": ("UBA Bénin", "https://www.ubabenin.com/"),
     "ORABANK": ("Orabank Bénin", "https://www.orabank.net/fr/filiale/benin"),
@@ -18,7 +19,9 @@ SOURCES = {
     "BSIC": ("BSIC Bénin", "https://bsicbank.com/benin/"),
     "BIBE": ("BIIC (ex-BIBE/BAIC)", "https://www.biic-bank.com/"),
     "CCEI": ("CCEI Bank Bénin", "https://www.cceibankbenin.com/"),
-    "CBAO": ("CBAO Groupe Attijariwafa", "https://www.cbao.sn/"),
+    "CBAO": ("CBAO Bénin (Attijariwafa)", "https://cbaobank.com/"),
+    "ATLANTIQUE": ("Banque Atlantique Bénin", "https://www.banqueatlantique.net/bn/"),
+    "BANGE": ("Bange Bank Bénin", "https://bangebj.com/"),
     "BCEAO": ("BCEAO (Bénin)", "https://www.bceao.int/fr/communique-presse"),
     "APBEF": ("APBEF Bénin", "https://www.apbefbenin.org/"),
 }
@@ -85,16 +88,16 @@ def is_document(url: str) -> bool:
 
 def classify_content(title: str, url: str, sigle: str) -> tuple[list[str], list[str], int]:
     text = f"{title} {url}".lower()
+
     axes = [axe for axe, kws in AXE_KEYWORDS.items() if any(k in text for k in kws)]
     if sigle == "BCEAO" and "reglementation_bceao" not in axes:
         axes.append("reglementation_bceao")
+
     secteurs = [sec for sec, kws in SECTEUR_KEYWORDS.items() if any(k in text for k in kws)]
 
-    score = 0
+    score = len(axes) * 2 + len(secteurs) * 2
     if is_document(url):
         score += 3
-    score += len(axes) * 2
-    score += len(secteurs) * 2
     if any(k in text for k in ("rapport", "annuel", "bilan", "resultat", "résultat", "communique", "communiqué")):
         score += 2
 
