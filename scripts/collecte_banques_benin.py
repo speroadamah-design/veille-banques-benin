@@ -1,5 +1,7 @@
 import json
 import os
+import socket
+import uuid
 from datetime import datetime, timezone
 from urllib.parse import urljoin, urlparse
 
@@ -24,6 +26,22 @@ SOURCES = {
     "BANGE": ("Bange Bank Bénin", "https://bangebj.com/"),
     "BCEAO": ("BCEAO (Bénin)", "https://www.bceao.int/fr/communique-presse"),
     "APBEF": ("APBEF Bénin", "https://www.apbefbenin.org/"),
+}
+
+# URLs candidates de repli si DNS/connexion échoue
+URL_FALLBACKS = {
+    "CORIS": ["https://coris-bank.bj/"],
+    "CCEI": ["https://cceibankbenin.com/"],
+    "APBEF": ["https://apbefbenin.org/"],
+    "BOA": ["https://boabenin.com/"],
+    "BGFI": ["https://www.bgfibank.com/"],
+}
+
+# Repli documentaire/groupe uniquement si 403_WAF sur le runner
+WAF_FALLBACKS = {
+    "NSIA": ["https://www.nsiabanque.com/"],
+    "BSIC": ["https://bsicbank.com/"],
+    "ORABANK": ["https://www.orabank.net/"],
 }
 
 AXE_KEYWORDS = {
@@ -73,13 +91,14 @@ DOC_EXTENSIONS = (".pdf", ".xls", ".xlsx", ".csv", ".doc", ".docx")
 HEADERS = {
     "User-Agent": "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/124.0 Safari/537.36"
 }
-TIMEOUT = 20
+TIMEOUT = 30
 OUTPUT_PATH = "data/veille_banques_benin.json"
 
 SUPABASE_URL = os.getenv("SUPABASE_URL", "").rstrip("/")
 SUPABASE_SERVICE_KEY = os.getenv("SUPABASE_SERVICE_KEY", "")
 SUPABASE_SCHEMA = "banques_benin"
 SUPABASE_TABLE = "sources_veille_banques"
+SUPABASE_LOGS_TABLE = "run_logs"
 
 
 def is_document(url: str) -> bool:
@@ -88,7 +107,6 @@ def is_document(url: str) -> bool:
 
 def classify_content(title: str, url: str, sigle: str) -> tuple[list[str], list[str], int]:
     text = f"{title} {url}".lower()
-
     axes = [axe for axe, kws in AXE_KEYWORDS.items() if any(k in text for k in kws)]
     if sigle == "BCEAO" and "reglementation_bceao" not in axes:
         axes.append("reglementation_bceao")
@@ -112,19 +130,41 @@ def is_relevant(title: str, url: str, sigle: str) -> bool:
     return bool(axes or secteurs)
 
 
-def collect_source(sigle: str, nom_banque: str, base_url: str) -> list[dict]:
-    items = []
+def classify_error(exc: Exception) -> tuple[str, int | None]:
+    msg = str(exc).lower()
+    if isinstance(exc, requests.HTTPError) and exc.response is not None:
+        code = exc.response.status_code
+        return ("403_WAF" if code == 403 else "HTTP_ERR"), code
+    if isinstance(exc, requests.Timeout) or "timed out" in msg or "read timeout" in msg:
+        return "TIMEOUT", None
+    if isinstance(exc, (socket.gaierror, requests.ConnectionError)) and (
+        "name or service not known" in msg or "temporary failure in name resolution" in msg
+    ):
+        return "DNS_ERR", None
+    if "connection refused" in msg:
+        return "CONN_REFUSED", None
+    return "HTTP_ERR", None
+
+
+def fetch_html(url: str) -> tuple[str | None, str, int | None, str | None]:
+    last_statut, last_code, last_err = "HTTP_ERR", None, None
+    for _ in range(2):
+        try:
+            resp = requests.get(url, headers=HEADERS, timeout=TIMEOUT)
+            resp.raise_for_status()
+            return resp.text, "OK", resp.status_code, None
+        except Exception as exc:
+            statut, code = classify_error(exc)
+            last_statut, last_code, last_err = statut, code, str(exc)[:400]
+            if statut in ("DNS_ERR", "403_WAF", "CONN_REFUSED"):
+                break
+    return None, last_statut, last_code, last_err
+
+
+def parse_links(html: str, base_url: str, sigle: str, nom_banque: str, now_iso: str) -> list[dict]:
+    soup = BeautifulSoup(html, "html.parser")
     seen_urls = set()
-
-    try:
-        resp = requests.get(base_url, headers=HEADERS, timeout=TIMEOUT)
-        resp.raise_for_status()
-    except Exception as exc:
-        print(f"[WARN] {sigle} ({base_url}) inaccessible : {exc}")
-        return items
-
-    soup = BeautifulSoup(resp.text, "html.parser")
-    now_iso = datetime.now(timezone.utc).isoformat()
+    items = []
 
     for a in soup.find_all("a", href=True):
         href = a["href"].strip()
@@ -158,48 +198,96 @@ def collect_source(sigle: str, nom_banque: str, base_url: str) -> list[dict]:
                     "collecte_le": now_iso,
                 }
             )
-
-    print(f"[OK] {sigle} : {len(items)} lien(s) retenu(s)")
     return items
 
 
-def push_to_supabase(rows: list[dict]) -> None:
-    if not rows:
-        print("[INFO] Aucune ligne à envoyer vers Supabase.")
-        return
+def collect_source(sigle: str, nom_banque: str, base_url: str, run_id: str) -> tuple[list[dict], dict]:
+    now_iso = datetime.now(timezone.utc).isoformat()
+    candidates = [base_url] + URL_FALLBACKS.get(sigle, [])
 
+    html = None
+    used_url = base_url
+    statut, code, err = "HTTP_ERR", None, None
+
+    for candidate in candidates:
+        html, statut, code, err = fetch_html(candidate)
+        used_url = candidate
+        if html is not None:
+            break
+
+    items: list[dict] = []
+    if html is not None:
+        items = parse_links(html, used_url, sigle, nom_banque, now_iso)
+        print(f"[OK] {sigle} : {len(items)} lien(s) retenu(s) ({used_url})")
+    else:
+        print(f"[WARN] {sigle} ({used_url}) [{statut}] : {err}")
+        if statut == "403_WAF":
+            for fb_url in WAF_FALLBACKS.get(sigle, []):
+                fb_html, fb_statut, _, _ = fetch_html(fb_url)
+                if fb_html is not None:
+                    items = parse_links(fb_html, fb_url, sigle, nom_banque, now_iso)
+                    print(f"[FALLBACK] {sigle} : {len(items)} lien(s) via {fb_url}")
+                    break
+
+    log_row = {
+        "run_id": run_id,
+        "sigle": sigle,
+        "nom_banque": nom_banque,
+        "url_testee": used_url,
+        "statut": statut,
+        "http_code": code,
+        "nb_liens": len(items),
+        "detail_erreur": err,
+        "execute_le": now_iso,
+    }
+    return items, log_row
+
+
+def push_rows(table: str, rows: list[dict], conflict_col: str | None = None) -> None:
+    if not rows:
+        return
     if not SUPABASE_URL or not SUPABASE_SERVICE_KEY:
         print("[WARN] Variables SUPABASE_URL ou SUPABASE_SERVICE_KEY manquantes.")
         return
 
-    endpoint = f"{SUPABASE_URL}/rest/v1/{SUPABASE_TABLE}?on_conflict=url"
+    endpoint = f"{SUPABASE_URL}/rest/v1/{table}"
     headers = {
         "apikey": SUPABASE_SERVICE_KEY,
         "Authorization": f"Bearer {SUPABASE_SERVICE_KEY}",
         "Content-Type": "application/json",
         "Content-Profile": SUPABASE_SCHEMA,
-        "Prefer": "resolution=merge-duplicates,return=minimal",
     }
+    if conflict_col:
+        endpoint += f"?on_conflict={conflict_col}"
+        headers["Prefer"] = "resolution=merge-duplicates,return=minimal"
+    else:
+        headers["Prefer"] = "return=minimal"
 
     resp = requests.post(endpoint, headers=headers, json=rows, timeout=TIMEOUT)
     if resp.status_code in (200, 201, 204):
-        print(f"[OK] {len(rows)} ligne(s) envoyée(s) vers Supabase.")
+        print(f"[OK] {len(rows)} ligne(s) envoyée(s) vers {SUPABASE_SCHEMA}.{table}.")
     else:
-        print(f"[ERR] Supabase {resp.status_code} : {resp.text}")
+        print(f"[ERR] Supabase {table} {resp.status_code} : {resp.text}")
 
 
 def main() -> None:
     os.makedirs(os.path.dirname(OUTPUT_PATH), exist_ok=True)
-    all_items = []
+    run_id = f"{datetime.now(timezone.utc).strftime('%Y%m%dT%H%M%SZ')}-{uuid.uuid4().hex[:8]}"
+
+    all_items: list[dict] = []
+    all_logs: list[dict] = []
 
     for sigle, (nom_banque, url) in SOURCES.items():
-        all_items.extend(collect_source(sigle, nom_banque, url))
+        items, log_row = collect_source(sigle, nom_banque, url, run_id)
+        all_items.extend(items)
+        all_logs.append(log_row)
 
     with open(OUTPUT_PATH, "w", encoding="utf-8") as f:
         json.dump(all_items, f, ensure_ascii=False, indent=2)
 
-    print(f"[DONE] Total : {len(all_items)} élément(s) sauvegardé(s) dans {OUTPUT_PATH}")
-    push_to_supabase(all_items)
+    print(f"[DONE] Run {run_id} : {len(all_items)} élément(s) sauvegardé(s) dans {OUTPUT_PATH}")
+    push_rows(SUPABASE_TABLE, all_items, conflict_col="url")
+    push_rows(SUPABASE_LOGS_TABLE, all_logs, conflict_col=None)
 
 
 if __name__ == "__main__":
