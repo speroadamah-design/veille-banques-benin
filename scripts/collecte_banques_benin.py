@@ -93,6 +93,7 @@ HEADERS = {
 }
 TIMEOUT = 30
 OUTPUT_PATH = "data/veille_banques_benin.json"
+MANUAL_SOURCES_PATH = "data/sources_manuelles_benin.json"
 
 SUPABASE_URL = os.getenv("SUPABASE_URL", "").rstrip("/")
 SUPABASE_SERVICE_KEY = os.getenv("SUPABASE_SERVICE_KEY", "")
@@ -223,7 +224,7 @@ def collect_source(sigle: str, nom_banque: str, base_url: str, run_id: str) -> t
         print(f"[WARN] {sigle} ({used_url}) [{statut}] : {err}")
         if statut == "403_WAF":
             for fb_url in WAF_FALLBACKS.get(sigle, []):
-                fb_html, fb_statut, _, _ = fetch_html(fb_url)
+                fb_html, _, _, _ = fetch_html(fb_url)
                 if fb_html is not None:
                     items = parse_links(fb_html, fb_url, sigle, nom_banque, now_iso)
                     print(f"[FALLBACK] {sigle} : {len(items)} lien(s) via {fb_url}")
@@ -241,6 +242,56 @@ def collect_source(sigle: str, nom_banque: str, base_url: str, run_id: str) -> t
         "execute_le": now_iso,
     }
     return items, log_row
+
+
+def load_manual_sources() -> list[dict]:
+    if not os.path.exists(MANUAL_SOURCES_PATH):
+        return []
+    try:
+        with open(MANUAL_SOURCES_PATH, encoding="utf-8") as f:
+            data = json.load(f)
+    except Exception as exc:
+        print(f"[WARN] Lecture {MANUAL_SOURCES_PATH} ignorée : {exc}")
+        return []
+
+    if not isinstance(data, list):
+        return []
+
+    now_iso = datetime.now(timezone.utc).isoformat()
+    cleaned: list[dict] = []
+    for row in data:
+        if not isinstance(row, dict):
+            continue
+        sigle = str(row.get("sigle", "")).strip()
+        url = str(row.get("url", "")).strip()
+        if not sigle or not url.startswith(("http://", "https://")):
+            continue
+        nom_banque = str(row.get("nom_banque") or SOURCES.get(sigle, (sigle, ""))[0]).strip()
+        titre = str(row.get("titre") or url).strip()[:300]
+        axes, secteurs, score = classify_content(titre, url, sigle)
+        cleaned.append(
+            {
+                "sigle": sigle,
+                "nom_banque": nom_banque,
+                "titre": titre,
+                "url": url,
+                "type": row.get("type") or ("document" if is_document(url) else "page"),
+                "axes_analyse": row.get("axes_analyse") if isinstance(row.get("axes_analyse"), list) else axes,
+                "secteurs_cibles": row.get("secteurs_cibles") if isinstance(row.get("secteurs_cibles"), list) else secteurs,
+                "score_pertinence": int(row.get("score_pertinence", score)),
+                "collecte_le": row.get("collecte_le") or now_iso,
+            }
+        )
+    if cleaned:
+        print(f"[INFO] {len(cleaned)} source(s) manuelle(s) chargée(s) depuis {MANUAL_SOURCES_PATH}")
+    return cleaned
+
+
+def deduplicate_by_url(rows: list[dict]) -> list[dict]:
+    by_url: dict[str, dict] = {}
+    for row in rows:
+        by_url[row["url"]] = row
+    return list(by_url.values())
 
 
 def push_rows(table: str, rows: list[dict], conflict_col: str | None = None) -> None:
@@ -282,11 +333,13 @@ def main() -> None:
         all_items.extend(items)
         all_logs.append(log_row)
 
-    with open(OUTPUT_PATH, "w", encoding="utf-8") as f:
-        json.dump(all_items, f, ensure_ascii=False, indent=2)
+    merged_items = deduplicate_by_url(all_items + load_manual_sources())
 
-    print(f"[DONE] Run {run_id} : {len(all_items)} élément(s) sauvegardé(s) dans {OUTPUT_PATH}")
-    push_rows(SUPABASE_TABLE, all_items, conflict_col="url")
+    with open(OUTPUT_PATH, "w", encoding="utf-8") as f:
+        json.dump(merged_items, f, ensure_ascii=False, indent=2)
+
+    print(f"[DONE] Run {run_id} : {len(merged_items)} élément(s) sauvegardé(s) dans {OUTPUT_PATH}")
+    push_rows(SUPABASE_TABLE, merged_items, conflict_col="url")
     push_rows(SUPABASE_LOGS_TABLE, all_logs, conflict_col=None)
 
 
